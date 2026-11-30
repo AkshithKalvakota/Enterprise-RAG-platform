@@ -316,6 +316,7 @@ Pushing to `main` redeploys both the backend and the frontend.
 | `.doc`, `.ppt`, `.xls` are not supported | Conversion to modern formats before parsing |
 | Indexing runs inside the request; very large files may time out | Background ingestion jobs with progress reporting |
 | Free-tier hosting: cold starts and API quotas | Paid tiers or containerised hosting |
+| Gemini free tier embeds at most 1,000 chunks per day, shared by all users (two large PDFs use ~300) | Enable billing on the API key, or use larger chunks to need fewer embeddings |
 
 ---
 

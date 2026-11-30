@@ -10,7 +10,7 @@ from typing import List, Dict, Any
 from services.document_parser import DocumentParser
 from services.chunker import TextChunker
 from services.summarizer import summarize_document
-from utils.retry import call_with_retry, is_model_busy_error, is_quota_error
+from utils.retry import call_with_retry, daily_limit_message, is_daily_quota_error, is_model_busy_error, is_quota_error
 from backend.dependencies import get_vector_db, get_rag_engine
 from backend.security import get_session_id, rate_limit, require_api_key
 from utils import config
@@ -153,6 +153,9 @@ def index_document(filename: str, session_id: str = Depends(get_session_id)):
         # Embed and save vectors using the shared VectorDB
         get_vector_db().add_documents(chunks)
     except Exception as e:
+        if is_daily_quota_error(e):
+            # The free daily quota is used up: waiting can't help, so say when it resets
+            raise HTTPException(status_code=503, detail=daily_limit_message("reading documents"))
         if is_quota_error(e):
             # The free per-minute quota ran out even after waiting between retries
             raise HTTPException(
@@ -187,6 +190,10 @@ def index_document(filename: str, session_id: str = Depends(get_session_id)):
         "summary_created": summary_created,
     }
 
+def _busy_detail(error: Exception) -> str:
+    """User-facing message for a busy or rate-limited model; a used-up daily quota says when it resets."""
+    return daily_limit_message("answering questions") if is_daily_quota_error(error) else BUSY_MESSAGE
+
 @router.post("/query", tags=["AI Pipeline"])
 def query_knowledge_base(payload: QueryRequest, session_id: str = Depends(get_session_id)):
     try:
@@ -199,10 +206,7 @@ def query_knowledge_base(payload: QueryRequest, session_id: str = Depends(get_se
     except Exception as e:
         if is_model_busy_error(e):
             # Both the primary and fallback models were busy: tell the user to retry, not a stack of API errors
-            raise HTTPException(
-                status_code=503,
-                detail=BUSY_MESSAGE,
-            )
+            raise HTTPException(status_code=503, detail=_busy_detail(e))
         raise HTTPException(status_code=500, detail=f"Error querying knowledge base: {str(e)}")
 
 @router.post("/query/stream", tags=["AI Pipeline"])
@@ -222,7 +226,7 @@ def stream_knowledge_base(payload: QueryRequest, session_id: str = Depends(get_s
         )
     except Exception as e:
         if is_model_busy_error(e):
-            raise HTTPException(status_code=503, detail=BUSY_MESSAGE)
+            raise HTTPException(status_code=503, detail=_busy_detail(e))
         raise HTTPException(status_code=500, detail=f"Error querying knowledge base: {str(e)}")
 
     def ndjson():
@@ -231,7 +235,7 @@ def stream_knowledge_base(payload: QueryRequest, session_id: str = Depends(get_s
                 yield json.dumps(event) + "\n"
         except Exception as e:
             # The 200 status is already sent once streaming starts, so report the failure in-band
-            detail = BUSY_MESSAGE if is_model_busy_error(e) else f"Error generating answer: {str(e)}"
+            detail = _busy_detail(e) if is_model_busy_error(e) else f"Error generating answer: {str(e)}"
             yield json.dumps({"type": "error", "detail": detail}) + "\n"
 
     return StreamingResponse(ndjson(), media_type="application/x-ndjson")

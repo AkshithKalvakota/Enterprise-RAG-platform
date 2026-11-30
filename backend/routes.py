@@ -10,7 +10,7 @@ from typing import List, Dict, Any
 from services.document_parser import DocumentParser
 from services.chunker import TextChunker
 from services.summarizer import summarize_document
-from utils.retry import is_model_busy_error
+from utils.retry import call_with_retry, is_model_busy_error
 from backend.dependencies import get_vector_db, get_rag_engine
 from backend.security import get_session_id, rate_limit, require_api_key
 from utils import config
@@ -166,7 +166,8 @@ def index_document(filename: str, session_id: str = Depends(get_session_id)):
     # The document is already searchable, so a failure here is logged rather than raised.
     summary_created = False
     try:
-        summary = summarize_document(parsed_data["text"], base_metadata["source"])
+        # One extra try with backoff if Gemini is busy or out of quota
+        summary = call_with_retry(summarize_document, parsed_data["text"], base_metadata["source"], attempts=2)
         if summary:
             get_vector_db().add_summary(base_metadata["source"], session_id, base_metadata["indexed_at"], summary)
             summary_created = True

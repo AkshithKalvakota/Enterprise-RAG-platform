@@ -110,6 +110,9 @@ def document_row(doc: dict) -> str:
     name = html.escape(doc["name"])
     label = FILE_LABELS.get(Path(doc["name"]).suffix.lower(), "FILE")
     meta = "image · read by vision" if label == "IMG" else f"{doc['chunks']} chunk{'s' if doc['chunks'] != 1 else ''}"
+    if not doc.get("summary", True):
+        # Indexed and searchable, but "summarise my documents" can't include it
+        meta += " · <span class='doc-warn'>no summary</span>"
     return (f"<div class='doc-row'><div class='doc-ic'>{label}</div><div class='doc-text'>"
             f"<div class='doc-name' title='{name}'>{name}</div><div class='doc-meta'>{meta}</div></div>"
             f"<div class='doc-ok'>✓</div></div>")
@@ -138,6 +141,7 @@ html, body, [class*="css"], .stMarkdown, .stButton button, [data-testid="stChatI
 .doc-name { font-size: 13px; color: var(--ink); font-weight: 500; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .doc-meta { font-size: 11.5px; color: var(--muted); }
 .doc-ok { margin-left: auto; color: var(--accent); font-size: 12px; font-weight: 600; }
+.doc-warn { color: #FCA5A5; }
 .empty-docs { font-size: 12.5px; color: var(--muted); border: 1px dashed var(--line); border-radius: 10px; padding: 10px; }
 .privacy { font-size: 11.5px; color: var(--muted); line-height: 1.5; margin-top: 12px; }
 [data-testid="stSidebar"] .stButton button { border-radius: 10px; }
@@ -230,7 +234,12 @@ with st.sidebar:
                             f"{API_BASE_URL}/index/{filename}", headers=api_headers(), timeout=INDEX_TIMEOUT
                         )
                         if index_response.status_code == 200:
-                            indexed_docs.append({"name": filename, "chunks": index_response.json().get("chunks_indexed", 0)})
+                            index_data = index_response.json()
+                            indexed_docs.append({
+                                "name": filename,
+                                "chunks": index_data.get("chunks_indexed", 0),
+                                "summary": index_data.get("summary_created", True),
+                            })
                         else:
                             failures.append(f"{filename}: {error_detail(index_response)}")
 
@@ -272,6 +281,10 @@ with st.sidebar:
     section_title("In this session", top_margin=18)
     if st.session_state.indexed_docs:
         st.markdown("".join(document_row(doc) for doc in st.session_state.indexed_docs), unsafe_allow_html=True)
+        if any(not doc.get("summary", True) for doc in st.session_state.indexed_docs):
+            st.markdown("<div class='privacy'>⚠️ Files marked <span class='doc-warn'>no summary</span> can still be searched, "
+                        "but \"Summarise my documents\" will skip them because their summary couldn't be created. "
+                        "Click Process & index again later to retry.</div>", unsafe_allow_html=True)
     else:
         st.markdown("<div class='empty-docs'>No documents indexed yet.</div>", unsafe_allow_html=True)
 

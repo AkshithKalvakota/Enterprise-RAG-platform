@@ -10,7 +10,7 @@ from typing import List, Dict, Any
 from services.document_parser import DocumentParser
 from services.chunker import TextChunker
 from services.summarizer import summarize_document
-from utils.retry import call_with_retry, is_model_busy_error
+from utils.retry import call_with_retry, is_model_busy_error, is_quota_error
 from backend.dependencies import get_vector_db, get_rag_engine
 from backend.security import get_session_id, rate_limit, require_api_key
 from utils import config
@@ -153,6 +153,13 @@ def index_document(filename: str, session_id: str = Depends(get_session_id)):
         # Embed and save vectors using the shared VectorDB
         get_vector_db().add_documents(chunks)
     except Exception as e:
+        if is_quota_error(e):
+            # The free per-minute quota ran out even after waiting between retries
+            raise HTTPException(
+                status_code=503,
+                detail=(f"{filename} needs more AI requests than the free per-minute quota allows right now "
+                        f"({len(chunks)} chunks). Wait a minute and try again, or upload fewer files at once."),
+            )
         if is_model_busy_error(e):
             # Still busy after all embedding retries
             raise HTTPException(

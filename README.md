@@ -225,7 +225,7 @@ All settings live in [`utils/config.py`](utils/config.py) and can be overridden 
 | `LLM_FALLBACK_MODEL` | `gemini-3.1-flash-lite` | Used when the primary model is busy (`""` disables) |
 | `LLM_THINKING_LEVEL` | `low` | Gemini reasoning effort (`minimal`/`low`/`medium`/`high`) |
 | `LLM_MAX_ATTEMPTS`, `LLM_TIMEOUT_SECONDS` | `2`, `30` | Attempts and timeout per model call |
-| `EMBED_BATCH_SIZE`, `EMBED_MAX_ATTEMPTS` | `50`, `4` | Embedding batch size and retries |
+| `EMBED_BATCH_SIZE`, `EMBED_MAX_ATTEMPTS` | `50`, `6` | Embedding batch size and retries |
 | `CHUNK_SIZE`, `CHUNK_OVERLAP` | `1000`, `200` | Chunking (characters) |
 | `DEFAULT_TOP_K`, `MAX_TOP_K` | `5`, `20` | Chunks retrieved per question |
 | `MAX_HISTORY_MESSAGES` | `6` | Chat messages sent to the model |

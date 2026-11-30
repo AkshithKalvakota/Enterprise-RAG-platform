@@ -19,7 +19,7 @@ LLM_TIMEOUT_SECONDS = int(os.getenv("LLM_TIMEOUT_SECONDS", "30"))
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "models/gemini-embedding-001")
 # Chunks sent per embedding request, and attempts per request when Gemini is busy
 EMBED_BATCH_SIZE = int(os.getenv("EMBED_BATCH_SIZE", "50"))
-EMBED_MAX_ATTEMPTS = int(os.getenv("EMBED_MAX_ATTEMPTS", "4"))
+EMBED_MAX_ATTEMPTS = int(os.getenv("EMBED_MAX_ATTEMPTS", "6"))
 
 # --- Vector store ---
 COLLECTION_NAME = os.getenv("COLLECTION_NAME", "enterprise_rag_docs")

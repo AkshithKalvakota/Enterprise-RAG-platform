@@ -32,7 +32,7 @@ API_KEY = _setting("API_KEY").strip().strip("\"'")
 # Request timeouts in seconds (Render free tier can take ~60s to wake up)
 WAKE_TIMEOUT = 90
 UPLOAD_TIMEOUT = 120
-INDEX_TIMEOUT = 300
+INDEX_TIMEOUT = 480  # large files on the free tier can take a few minutes (quota pauses)
 QUERY_TIMEOUT = 120
 SESSION_TIMEOUT = 60
 
@@ -228,7 +228,7 @@ with st.sidebar:
 
                     for i, filename in enumerate(saved_filenames):
                         current_progress = 25 + int(((i + 1) / total_files) * 75)
-                        progress_bar.progress(current_progress, text=f"Indexing {filename} into vector database...")
+                        progress_bar.progress(current_progress, text=f"Indexing {filename} (large files can take a few minutes)...")
 
                         index_response = requests.post(
                             f"{API_BASE_URL}/index/{filename}", headers=api_headers(), timeout=INDEX_TIMEOUT

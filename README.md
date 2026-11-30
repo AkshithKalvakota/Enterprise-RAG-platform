@@ -48,6 +48,7 @@ Large language models make things up when they don't know an answer, and they kn
 ### 💬 Answers
 - **Grounded answers:** the model may only use the retrieved passages, and says *"I cannot answer this based on the provided documents"* otherwise.
 - **Source citations:** every answer lists the file and page, slide or sheet it actually used.
+- **Whole-document questions:** each file gets a short summary when it is indexed, so *"summarise my documents"* or *"what are these PDFs about?"* is answered per file instead of from a few random passages.
 - **Follow-up questions:** questions like *"what about her department?"* are rewritten into standalone questions using the chat history before searching.
 - **Streaming:** answers appear word by word as they are generated.
 
@@ -96,11 +97,12 @@ The frontend never imports backend code — it only knows the REST contract, so 
 3. `POST /index/{file}` parses the file into segments that remember their **page, slide or sheet**; images are sent to Gemini Vision.
 4. Segments are split into **1000-character chunks with 200 characters of overlap**, each tagged with `source`, location, `session_id` and `indexed_at`.
 5. Chunks are embedded with `gemini-embedding-001` (3072 dimensions) and stored in Qdrant.
+6. Gemini writes a 3–5 sentence summary of the whole file, stored as one extra point (kept out of normal search, deleted together with the file).
 
 ### Question answering
 1. `POST /query/stream` receives the question and recent chat history (last 6 messages).
 2. Follow-up questions are rewritten into standalone questions.
-3. Qdrant returns the **top 5** most similar chunks (cosine similarity, HNSW index) **from this session only**.
+3. Qdrant returns the **top 5** most similar chunks (cosine similarity, HNSW index) **from this session only**. For overview questions ("summarise…", "what are my files about?") each file's summary is added first.
 4. The numbered, labelled chunks are placed inside `<documents>` tags in a strict prompt.
 5. Gemini answers and ends with a `SOURCES: 1, 3` line; the backend turns those numbers into citations and hides the line from the user.
 6. The answer streams back as NDJSON events and is rendered live.
@@ -143,6 +145,7 @@ Enterprise-RAG-platform/
 │   ├── document_parser.py    # Text extraction per format, with page/slide/sheet locations
 │   ├── image_reader.py       # Gemini Vision: image → transcribed text + description
 │   ├── chunker.py            # Recursive character chunking with metadata
+│   ├── summarizer.py         # One summary per document, written at indexing time
 │   ├── llm.py                # Shared Gemini setup (primary model + fallback)
 │   └── rag_engine.py         # Query rewriting, retrieval, prompting, citations, streaming
 ├── utils/
@@ -226,6 +229,7 @@ All settings live in [`utils/config.py`](utils/config.py) and can be overridden 
 | `CHUNK_SIZE`, `CHUNK_OVERLAP` | `1000`, `200` | Chunking (characters) |
 | `DEFAULT_TOP_K`, `MAX_TOP_K` | `5`, `20` | Chunks retrieved per question |
 | `MAX_HISTORY_MESSAGES` | `6` | Chat messages sent to the model |
+| `SUMMARY_INPUT_CHARS` | `60000` | Characters of a document used to write its summary |
 | `RATE_LIMIT` | `30/minute` | Requests allowed per session |
 | `MAX_UPLOAD_MB` | `20` | Upload size limit (images are capped at 14 MB) |
 | `SESSION_TTL_HOURS`, `CLEANUP_INTERVAL_MINUTES` | `24`, `60` | Automatic deletion of old documents |
@@ -295,6 +299,7 @@ Pushing to `main` redeploys both the backend and the frontend.
 - **Latency: 65 s+ → 2–5 s.** Measuring each stage showed the time was spent in the model call: the model was overloaded (HTTP 503) and the SDK silently retried six times. Fixed by switching to a lighter model, reducing reasoning effort, reusing clients instead of rebuilding them per request, moving blocking work off the event loop, and adding fail-fast retries with a fallback model. With streaming, the first words now appear in about 1.5 s.
 - **From a global reset to real multi-tenancy.** Stale documents leaking into answers was first handled with a global reset endpoint, which was unsafe for concurrent users. It was replaced by session-scoped storage enforced in every Qdrant query, scoped deletion, and a 24-hour TTL cleanup.
 - **A rate limiter that silently did nothing.** The standard FastAPI rate-limiting library could not see routes in the FastAPI version used and skipped every limit without an error. A test that the *N+1*-th request returns `429` caught it; it was replaced with a small dependency built on the `limits` library.
+- **RAG can't summarise what it doesn't read.** Retrieval only ever shows the model a few passages, so *"summarise my documents"* failed on long files. Each file now gets a summary at indexing time, and overview questions are answered from those summaries with per-file citations.
 - **Protecting a free managed dependency.** The free Qdrant cluster was once deleted after a period of inactivity. A scheduled health check now keeps it active and alerts on failure.
 
 ---

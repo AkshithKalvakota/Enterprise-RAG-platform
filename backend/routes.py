@@ -9,10 +9,14 @@ from typing import List, Dict, Any
 
 from services.document_parser import DocumentParser
 from services.chunker import TextChunker
+from services.summarizer import summarize_document
 from utils.retry import is_model_busy_error
 from backend.dependencies import get_vector_db, get_rag_engine
 from backend.security import get_session_id, rate_limit, require_api_key
 from utils import config
+from utils.logger import setup_logger
+
+logger = setup_logger()
 
 # /status stays open so the frontend can wake the server; everything else needs the API key.
 # Both are rate limited per session.
@@ -148,7 +152,6 @@ def index_document(filename: str, session_id: str = Depends(get_session_id)):
     try:
         # Embed and save vectors using the shared VectorDB
         get_vector_db().add_documents(chunks)
-        return {"message": f"Successfully indexed {filename} into vector database.", "chunks_indexed": len(chunks)}
     except Exception as e:
         if is_model_busy_error(e):
             # Still busy after all embedding retries
@@ -157,6 +160,24 @@ def index_document(filename: str, session_id: str = Depends(get_session_id)):
                 detail=f"The AI service is busy, so {filename} could not be indexed. Please try again in a minute.",
             )
         raise HTTPException(status_code=500, detail=f"Error indexing document: {str(e)}")
+
+    # A short summary of the whole document lets the assistant answer "summarise my documents"
+    # and "what are these files about?", which a handful of retrieved chunks cannot.
+    # The document is already searchable, so a failure here is logged rather than raised.
+    summary_created = False
+    try:
+        summary = summarize_document(parsed_data["text"], base_metadata["source"])
+        if summary:
+            get_vector_db().add_summary(base_metadata["source"], session_id, base_metadata["indexed_at"], summary)
+            summary_created = True
+    except Exception as e:
+        logger.warning(f"Could not summarise {filename}: {e}")
+
+    return {
+        "message": f"Successfully indexed {filename} into vector database.",
+        "chunks_indexed": len(chunks),
+        "summary_created": summary_created,
+    }
 
 @router.post("/query", tags=["AI Pipeline"])
 def query_knowledge_base(payload: QueryRequest, session_id: str = Depends(get_session_id)):

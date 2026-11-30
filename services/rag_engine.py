@@ -10,6 +10,19 @@ LOCATION_KEYS = ("page", "slide", "sheet")
 SOURCES_LINE = re.compile(r"\n?\s*SOURCES:\s*(.*)\s*$", re.IGNORECASE)
 SOURCES_MARKER = "SOURCES:"
 
+# Questions about the documents as a whole ("summarise my files", "what are these PDFs about?").
+# A few retrieved chunks can't answer these, so they also get each file's stored summary.
+_SUMMARY_WORDS = re.compile(r"\b(summar\w*|overview|gist|tl;?dr|outline)\b", re.IGNORECASE)
+_DOCUMENT_WORDS = re.compile(r"\b(documents?|docs?|files?|pdfs?|uploads?|uploaded|attachments?)\b", re.IGNORECASE)
+_ABOUT_WORDS = re.compile(r"\b(about|cover|covers|contain|contains|topics?|purpose|describe)\b", re.IGNORECASE)
+OVERVIEW_LOCATION = "overview"
+
+
+def is_overview_question(question: str) -> bool:
+    return bool(_SUMMARY_WORDS.search(question)) or (
+        bool(_DOCUMENT_WORDS.search(question)) and bool(_ABOUT_WORDS.search(question))
+    )
+
 
 def _format_location(metadata: dict) -> str:
     for key in LOCATION_KEYS:
@@ -145,17 +158,28 @@ class RAGEngine:
         # 1. Retrieve the most relevant chunks for this session only
         search_query = self._standalone_question(question, history)
         docs = self.db.search(search_query, session_id=session_id, top_k=top_k)
+        summaries = self.db.get_summaries(session_id)
+        overview = is_overview_question(question) or is_overview_question(search_query)
 
-        # Number and label each chunk, so the model can tell documents apart and cite them
+        # Number and label each entry, so the model can tell documents apart and cite them.
+        # Overview questions get each file's summary first, then the most relevant chunks.
         context_blocks = []
         chunk_sources = []
-        for number, doc in enumerate(docs, start=1):
+        if overview:
+            for item in summaries:
+                context_blocks.append(f"[{len(context_blocks) + 1}] ({item['source']}, document overview)\n{item['summary']}")
+                chunk_sources.append({"source": item["source"], "location": OVERVIEW_LOCATION})
+        for doc in docs:
             source = doc.metadata.get("source", "unknown")
             location = _format_location(doc.metadata)
             label = f"{source}, {location}" if location else source
-            context_blocks.append(f"[{number}] ({label})\n{doc.page_content}")
+            context_blocks.append(f"[{len(context_blocks) + 1}] ({label})\n{doc.page_content}")
             chunk_sources.append({"source": source, "location": location})
         context_text = "\n\n".join(context_blocks)
+
+        # The names of all uploaded files, so questions like "which files do I have?" work
+        file_names = sorted({item["source"] for item in summaries} | {source["source"] for source in chunk_sources})
+        file_list = "\n".join(f"- {name}" for name in file_names)
 
         # 2. Strict System Prompt. Document text is wrapped in tags and declared as data,
         # so instructions hidden inside an uploaded file are not followed (prompt injection).
@@ -167,8 +191,14 @@ class RAGEngine:
         Do NOT add conversational filler.
         Just provide the precise answer.
         If the answer is not in the context, say "I cannot answer this based on the provided documents."
-        End your reply with one last line: "SOURCES:" followed by the numbers of the chunks you used,
+        If the user asks for a summary or what their documents are about, describe each file in turn
+        (one short paragraph or bullet per file, starting with the file name), using the
+        "document overview" entries.
+        End your reply with one last line: "SOURCES:" followed by the numbers of the entries you used,
         e.g. "SOURCES: 1, 3". Write "SOURCES: none" if you used none.
+
+        The user has uploaded these files:
+        {file_list}
 
         <documents>
         {context_text}

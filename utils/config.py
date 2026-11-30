@@ -30,6 +30,8 @@ CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "200"))
 DEFAULT_TOP_K = int(os.getenv("DEFAULT_TOP_K", "5"))
 MAX_TOP_K = int(os.getenv("MAX_TOP_K", "20"))
 MAX_HISTORY_MESSAGES = int(os.getenv("MAX_HISTORY_MESSAGES", "6"))
+# Characters of a document sent to the model when writing its summary at indexing time
+SUMMARY_INPUT_CHARS = int(os.getenv("SUMMARY_INPUT_CHARS", "60000"))
 
 # --- Cleanup ---
 # Documents older than this are deleted automatically (abandoned browser sessions)

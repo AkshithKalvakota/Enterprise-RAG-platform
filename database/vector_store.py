@@ -1,5 +1,6 @@
 import os
 import time
+from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from langchain_qdrant import QdrantVectorStore
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
@@ -27,6 +28,9 @@ EMBEDDING_DIM = 3072
 SESSION_FIELD = "metadata.session_id"
 # Unix time each chunk was indexed, used to delete abandoned sessions
 INDEXED_AT_FIELD = "metadata.indexed_at"
+# Marks the one summary point stored per document (normal chunks have no "kind")
+KIND_FIELD = "metadata.kind"
+SUMMARY_KIND = "summary"
 
 
 class RetryingEmbeddings(Embeddings):
@@ -110,16 +114,55 @@ class VectorDB:
             field_name=INDEXED_AT_FIELD,
             field_schema=PayloadSchemaType.FLOAT,
         )
+        self.client.create_payload_index(
+            collection_name=self.collection_name,
+            field_name=KIND_FIELD,
+            field_schema=PayloadSchemaType.KEYWORD,
+        )
 
     @staticmethod
-    def _session_filter(session_id: str) -> Filter:
-        return Filter(must=[FieldCondition(key=SESSION_FIELD, match=MatchValue(value=session_id))])
+    def _session_condition(session_id: str) -> FieldCondition:
+        return FieldCondition(key=SESSION_FIELD, match=MatchValue(value=session_id))
+
+    @staticmethod
+    def _summary_condition() -> FieldCondition:
+        return FieldCondition(key=KIND_FIELD, match=MatchValue(value=SUMMARY_KIND))
+
+    @classmethod
+    def _session_filter(cls, session_id: str) -> Filter:
+        """Everything in the session: chunks and document summaries."""
+        return Filter(must=[cls._session_condition(session_id)])
 
     def add_documents(self, chunks: list):
         return self.store.add_documents(chunks)
 
     def search(self, query: str, session_id: str, top_k: int = config.DEFAULT_TOP_K) -> list:
-        return self.store.similarity_search(query, k=top_k, filter=self._session_filter(session_id))
+        """Similarity search over the session's chunks; document summaries are excluded."""
+        chunks_only = Filter(must=[self._session_condition(session_id)], must_not=[self._summary_condition()])
+        return self.store.similarity_search(query, k=top_k, filter=chunks_only)
+
+    def add_summary(self, source: str, session_id: str, indexed_at: float, summary: str):
+        """Stores one summary per document. It shares the session and timestamp, so
+        session deletes and the 24-hour cleanup remove it together with the chunks."""
+        self.store.add_documents([Document(
+            page_content=summary,
+            metadata={"source": source, "session_id": session_id, "indexed_at": indexed_at, "kind": SUMMARY_KIND},
+        )])
+
+    def get_summaries(self, session_id: str) -> list:
+        """The session's document summaries, sorted by file name: [{"source", "summary"}]."""
+        points, _ = self.client.scroll(
+            collection_name=self.collection_name,
+            scroll_filter=Filter(must=[self._session_condition(session_id), self._summary_condition()]),
+            limit=200,
+            with_payload=True,
+            with_vectors=False,
+        )
+        summaries = [
+            {"source": point.payload["metadata"]["source"], "summary": point.payload["page_content"]}
+            for point in points
+        ]
+        return sorted(summaries, key=lambda item: item["source"].lower())
 
     def has_documents(self, session_id: str) -> bool:
         return self.client.count(

@@ -1,0 +1,10 @@
+# Dark graphite theme with an amber accent (used by the Streamlit frontend)
+[theme]
+base = "dark"
+primaryColor = "#F59E0B"
+backgroundColor = "#0F1115"
+secondaryBackgroundColor = "#171A21"
+textColor = "#E6E8EC"
+
+[client]
+toolbarMode = "minimal"

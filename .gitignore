@@ -16,3 +16,5 @@ storage/
 !storage/uploads/
 storage/uploads/*
 !storage/uploads/.gitkeep
+# Streamlit local secrets
+.streamlit/secrets.toml
